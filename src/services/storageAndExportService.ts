@@ -772,6 +772,7 @@ const RUPIAH_NUM_FMT = '"Rp "#,##0'
 const INT_NUM_FMT = '#,##0'
 const PCT_NUM_FMT = '0.0%'
 const EMU_PER_PX = 9525
+const EXCEL_FONT_FAMILY = 'Times New Roman'
 
 function applyThinBorder(cell: ExcelJSType.Cell, color: string = EXCEL_COLORS.border): void {
   cell.border = {
@@ -822,7 +823,7 @@ function setupSheetBannerAndHeader(
   const titleCell = sheet.getCell(1, 1)
   titleCell.value = title
   titleCell.font = {
-    name: 'Calibri',
+    name: EXCEL_FONT_FAMILY,
     size: 14,
     bold: true,
     color: { argb: EXCEL_COLORS.bannerText },
@@ -841,7 +842,7 @@ function setupSheetBannerAndHeader(
   const subCell = sheet.getCell(2, 1)
   subCell.value = subtitle
   subCell.font = {
-    name: 'Calibri',
+    name: EXCEL_FONT_FAMILY,
     size: 10,
     italic: true,
     color: { argb: EXCEL_COLORS.subtitleText },
@@ -863,7 +864,7 @@ function setupSheetBannerAndHeader(
     const cell = headerRow.getCell(idx + 1)
     cell.value = label
     cell.font = {
-      name: 'Calibri',
+      name: EXCEL_FONT_FAMILY,
       size: 10.5,
       bold: true,
       color: { argb: EXCEL_COLORS.headerText },
@@ -1078,7 +1079,7 @@ export async function buildStyledExcelWorkbook(
       const cell = row.getCell(col)
       cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: rowBg } }
       cell.font = {
-        name: 'Calibri',
+        name: EXCEL_FONT_FAMILY,
         size: 10,
         color: { argb: EXCEL_COLORS.textPrimary },
       }
@@ -1088,7 +1089,7 @@ export async function buildStyledExcelWorkbook(
     row.getCell(1).alignment = { vertical: 'middle', horizontal: 'center' }
     row.getCell(2).alignment = { vertical: 'middle', horizontal: 'center' }
     row.getCell(2).font = {
-      name: 'Calibri',
+      name: EXCEL_FONT_FAMILY,
       size: 10,
       bold: true,
       color: { argb: EXCEL_COLORS.codeText },
@@ -1101,7 +1102,7 @@ export async function buildStyledExcelWorkbook(
       indent: 1,
     }
     row.getCell(4).font = {
-      name: 'Calibri',
+      name: EXCEL_FONT_FAMILY,
       size: 10,
       bold: true,
       color: { argb: EXCEL_COLORS.textPrimary },
@@ -1118,14 +1119,14 @@ export async function buildStyledExcelWorkbook(
     row.getCell(8).alignment = { vertical: 'middle', horizontal: 'right' }
     row.getCell(8).numFmt = RUPIAH_NUM_FMT
     row.getCell(8).font = {
-      name: 'Calibri',
+      name: EXCEL_FONT_FAMILY,
       size: 10,
       bold: true,
       color: { argb: EXCEL_COLORS.textPrimary },
     }
     row.getCell(9).alignment = { vertical: 'middle', horizontal: 'center' }
     row.getCell(9).font = {
-      name: 'Calibri',
+      name: EXCEL_FONT_FAMILY,
       size: 10,
       color: { argb: EXCEL_COLORS.photoEmptyText },
     }
@@ -1153,7 +1154,7 @@ export async function buildStyledExcelWorkbook(
     const cell = totalRow1.getCell(col)
     cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: EXCEL_COLORS.totalBg } }
     cell.font = {
-      name: 'Calibri',
+      name: EXCEL_FONT_FAMILY,
       size: 10.5,
       bold: true,
       color: { argb: EXCEL_COLORS.totalText },
@@ -1250,13 +1251,13 @@ export async function buildStyledExcelWorkbook(
     for (let col = 1; col <= 9; col++) {
       const cell = row.getCell(col)
       cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: rowBg } }
-      cell.font = { name: 'Calibri', size: 10, color: { argb: EXCEL_COLORS.textPrimary } }
+      cell.font = { name: EXCEL_FONT_FAMILY, size: 10, color: { argb: EXCEL_COLORS.textPrimary } }
       applyThinBorder(cell)
     }
     row.getCell(1).alignment = { vertical: 'middle', horizontal: 'center' }
     row.getCell(2).alignment = { vertical: 'middle', horizontal: 'center' }
     row.getCell(2).font = {
-      name: 'Calibri',
+      name: EXCEL_FONT_FAMILY,
       size: 10,
       bold: true,
       color: { argb: EXCEL_COLORS.codeText },
@@ -1272,7 +1273,7 @@ export async function buildStyledExcelWorkbook(
     row.getCell(9).alignment = { vertical: 'middle', horizontal: 'right' }
     row.getCell(9).numFmt = RUPIAH_NUM_FMT
     row.getCell(9).font = {
-      name: 'Calibri',
+      name: EXCEL_FONT_FAMILY,
       size: 10,
       bold: true,
       color: { argb: EXCEL_COLORS.textPrimary },
@@ -1304,7 +1305,7 @@ export async function buildStyledExcelWorkbook(
     const cell = totalRow2.getCell(col)
     cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: EXCEL_COLORS.totalBg } }
     cell.font = {
-      name: 'Calibri',
+      name: EXCEL_FONT_FAMILY,
       size: 10.5,
       bold: true,
       color: { argb: EXCEL_COLORS.totalText },
@@ -1336,7 +1337,7 @@ export async function buildStyledExcelWorkbook(
     for (let col = 1; col <= 9; col++) {
       const cell = adjRow.getCell(col)
       cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: EXCEL_COLORS.adjustBg } }
-      cell.font = { name: 'Calibri', size: 10, italic: true, color: { argb: EXCEL_COLORS.adjustText } }
+      cell.font = { name: EXCEL_FONT_FAMILY, size: 10, italic: true, color: { argb: EXCEL_COLORS.adjustText } }
       applyThinBorder(cell)
     }
     adjRow.getCell(6).alignment = { vertical: 'middle', horizontal: 'right' }
@@ -1360,7 +1361,7 @@ export async function buildStyledExcelWorkbook(
     for (let col = 1; col <= 9; col++) {
       const cell = finalRow.getCell(col)
       cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: EXCEL_COLORS.totalBg } }
-      cell.font = { name: 'Calibri', size: 10.5, bold: true, color: { argb: EXCEL_COLORS.totalText } }
+      cell.font = { name: EXCEL_FONT_FAMILY, size: 10.5, bold: true, color: { argb: EXCEL_COLORS.totalText } }
       applyTotalBorder(cell)
     }
     finalRow.getCell(6).alignment = { vertical: 'middle', horizontal: 'right', indent: 1 }
@@ -1427,11 +1428,11 @@ export async function buildStyledExcelWorkbook(
     for (let col = 1; col <= 4; col++) {
       const cell = row.getCell(col)
       cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: rowBg } }
-      cell.font = { name: 'Calibri', size: 10, color: { argb: EXCEL_COLORS.textPrimary } }
+      cell.font = { name: EXCEL_FONT_FAMILY, size: 10, color: { argb: EXCEL_COLORS.textPrimary } }
       applyThinBorder(cell)
     }
     row.getCell(1).alignment = { vertical: 'middle', horizontal: 'left', indent: 1 }
-    row.getCell(1).font = { name: 'Calibri', size: 10, bold: true, color: { argb: EXCEL_COLORS.textPrimary } }
+    row.getCell(1).font = { name: EXCEL_FONT_FAMILY, size: 10, bold: true, color: { argb: EXCEL_COLORS.textPrimary } }
     row.getCell(2).alignment = { vertical: 'middle', horizontal: 'center' }
     row.getCell(2).numFmt = INT_NUM_FMT
     row.getCell(3).alignment = { vertical: 'middle', horizontal: 'right' }
@@ -1458,7 +1459,7 @@ export async function buildStyledExcelWorkbook(
   for (let col = 1; col <= 4; col++) {
     const cell = totalRow3.getCell(col)
     cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: EXCEL_COLORS.totalBg } }
-    cell.font = { name: 'Calibri', size: 10.5, bold: true, color: { argb: EXCEL_COLORS.totalText } }
+    cell.font = { name: EXCEL_FONT_FAMILY, size: 10.5, bold: true, color: { argb: EXCEL_COLORS.totalText } }
     applyTotalBorder(cell)
   }
   totalRow3.getCell(1).alignment = { vertical: 'middle', horizontal: 'left', indent: 1 }
@@ -1498,7 +1499,7 @@ export async function buildStyledExcelWorkbook(
     wsFoto.mergeCells(5, 1, 5, 6)
     const cell = wsFoto.getCell(5, 1)
     cell.value = 'Belum ada foto struk yang dilampirkan pada laporan ini.'
-    cell.font = { name: 'Calibri', size: 10.5, italic: true, color: { argb: EXCEL_COLORS.textMuted } }
+    cell.font = { name: EXCEL_FONT_FAMILY, size: 10.5, italic: true, color: { argb: EXCEL_COLORS.textMuted } }
     cell.alignment = { vertical: 'middle', horizontal: 'center' }
     applyThinBorder(cell)
   } else {
@@ -1560,14 +1561,14 @@ export async function buildStyledExcelWorkbook(
       for (let col = 1; col <= 6; col++) {
         const cell = row.getCell(col)
         cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: rowBg } }
-        cell.font = { name: 'Calibri', size: 10, color: { argb: EXCEL_COLORS.textPrimary } }
+        cell.font = { name: EXCEL_FONT_FAMILY, size: 10, color: { argb: EXCEL_COLORS.textPrimary } }
         applyThinBorder(cell)
       }
 
       row.getCell(1).alignment = { vertical: 'top', horizontal: 'center' }
       row.getCell(2).alignment = { vertical: 'top', horizontal: 'center' }
       row.getCell(2).font = {
-        name: 'Calibri',
+        name: EXCEL_FONT_FAMILY,
         size: 10,
         bold: true,
         color: { argb: EXCEL_COLORS.codeText },
@@ -1577,7 +1578,7 @@ export async function buildStyledExcelWorkbook(
       row.getCell(5).alignment = { vertical: 'top', horizontal: 'right' }
       row.getCell(5).numFmt = RUPIAH_NUM_FMT
       row.getCell(5).font = {
-        name: 'Calibri',
+        name: EXCEL_FONT_FAMILY,
         size: 10.5,
         bold: true,
         color: { argb: EXCEL_COLORS.textPrimary },

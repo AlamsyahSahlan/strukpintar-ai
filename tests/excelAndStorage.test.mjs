@@ -268,6 +268,8 @@ test('ekspor Excel berformat (ExcelJS) membuat 4 sheet rapi dengan gambar foto s
   assert.equal(wsLaporan.getCell('I6').value, '-')
   assert.equal(wsLaporan.getCell('I8').value, '')
   assert.equal(wsLaporan.views[0].state, undefined)
+  assert.equal(wsLaporan.getCell('A1').font?.name, 'Times New Roman')
+  assert.equal(wsLaporan.getCell('D5').font?.name, 'Times New Roman')
 
   const wsFoto = workbook.getWorksheet('Lampiran Foto Struk')
   assert.equal(wsFoto.getImages().length, 2)
