@@ -798,15 +798,7 @@ function setupSheetBannerAndHeader(
   subtitle: string,
   headers: string[],
 ): void {
-  sheet.views = [
-    {
-      state: 'frozen',
-      ySplit: 4,
-      topLeftCell: 'A5',
-      activeCell: 'A5',
-      showGridLines: true,
-    },
-  ]
+  sheet.views = [{ showGridLines: true }]
   sheet.pageSetup = {
     orientation: 'landscape',
     paperSize: 9, // A4
