@@ -1,6 +1,12 @@
 # StrukPintar
 
-Aplikasi web untuk mencatat pengeluaran dari foto struk belanja dan mengunduh laporannya ke Microsoft Excel (`.xlsx`) lengkap dengan foto struk.
+![APILOGY USE CASE](https://img.shields.io/badge/APILOGY%20USE%20CASE-DC2626?style=for-the-badge)
+
+**StrukPintar** adalah aplikasi web berbasis kecerdasan buatan yang memanfaatkan **BigVision Optical Character Recognition (OCR)** dan **Telkom Large Language Model (LLM)** dari Apilogy untuk memindai foto struk belanja Indonesia, merapikan rincian pengeluaran secara otomatis, menampilkan ringkasan grafik, serta mengekspor laporan ke Microsoft Excel (`.xlsx`) lengkap dengan foto struk asli.
+
+> **Inovator:** Alamsyah Sahlan  
+> **Kategori Program:** Apilogy Use Case  
+> **Infrastruktur:** Vercel Cloud Platform (Web & Serverless API)
 
 - **Coba Aplikasi Online:** https://strukpintar-ai.vercel.app
 - **Kode Sumber (GitHub):** https://github.com/AlamsyahSahlan/strukpintar-ai
