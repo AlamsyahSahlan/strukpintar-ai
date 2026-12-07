@@ -64,6 +64,7 @@ export default defineConfig(({ mode }) => ({
           groups: [
             { name: 'vendor-react', test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/ },
             { name: 'vendor-charts', test: /node_modules[\\/](recharts|d3-|victory-vendor|@reduxjs|redux|es-toolkit)/ },
+            { name: 'vendor-exceljs', test: /node_modules[\\/]exceljs[\\/]/ },
             { name: 'vendor-xlsx', test: /node_modules[\\/]xlsx[\\/]/ },
             { name: 'vendor-ocr', test: /node_modules[\\/]tesseract\.js/ },
           ],

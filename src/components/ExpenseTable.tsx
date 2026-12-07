@@ -1,6 +1,7 @@
 import {
   Eye,
   FileSpreadsheet,
+  Loader2,
   Pencil,
   RotateCcw,
   Search,
@@ -22,6 +23,7 @@ import {
 interface ExpenseTableProps {
   reportName: string
   transactions: Transaction[]
+  isExporting?: boolean
   onExportExcel: (filtered: Transaction[]) => void
   onViewDetail: (transaction: Transaction) => void
   onEditTransaction: (transaction: Transaction) => void
@@ -36,6 +38,7 @@ function isSampleTransaction(trx: Transaction): boolean {
 export function ExpenseTable({
   reportName,
   transactions,
+  isExporting = false,
   onExportExcel,
   onViewDetail,
   onEditTransaction,
@@ -84,6 +87,17 @@ export function ExpenseTable({
     [transactions],
   )
 
+  const photoCount = useMemo(
+    () =>
+      filteredTransactions.reduce((sum, trx) => {
+        if (trx.receiptImages && trx.receiptImages.length > 0) {
+          return sum + trx.receiptImages.filter((u) => u.startsWith('data:image/')).length
+        }
+        return sum + (trx.receiptImageDataUrl?.startsWith('data:image/') ? 1 : 0)
+      }, 0),
+    [filteredTransactions],
+  )
+
   const hasActiveFilters =
     Boolean(searchQuery.trim()) ||
     selectedCategory !== 'SEMUA' ||
@@ -110,6 +124,7 @@ export function ExpenseTable({
           </h2>
           <p className="mt-0.5 text-xs text-[#57534E]">
             Menampilkan {filteredTransactions.length} transaksi belanja
+            {photoCount > 0 ? ` • ${photoCount} foto struk ikut di Excel` : ''}
           </p>
         </div>
 
@@ -126,12 +141,18 @@ export function ExpenseTable({
           )}
           <button
             type="button"
-            disabled={filteredTransactions.length === 0}
+            disabled={filteredTransactions.length === 0 || isExporting}
             onClick={() => onExportExcel(filteredTransactions)}
             className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg bg-[#15803D] px-3.5 text-xs font-semibold text-white shadow-xs transition hover:bg-[#166534] disabled:cursor-not-allowed disabled:opacity-50"
           >
-            <FileSpreadsheet className="h-3.5 w-3.5" />
-            <span>Unduh Excel (.xlsx)</span>
+            {isExporting ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <FileSpreadsheet className="h-3.5 w-3.5" />
+            )}
+            <span>
+              {isExporting ? 'Menyiapkan Excel...' : 'Unduh Excel (.xlsx)'}
+            </span>
           </button>
         </div>
       </div>
@@ -143,20 +164,28 @@ export function ExpenseTable({
       )}
 
       {/* Baris Pencarian & Filter */}
-      <div className="border-b border-[#DED8CC] bg-[#EFECE3] px-5 py-3 sm:px-6">
-        <div className="grid grid-cols-1 gap-2.5 md:grid-cols-12">
-          <div className="relative md:col-span-5">
-            <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-[#78716C]" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Cari nama toko atau barang..."
-              className="h-9 w-full rounded-lg border border-[#C9C2B5] bg-white pr-3 pl-8.5 text-xs text-[#1C1917] placeholder:text-[#A8A29E] focus:border-[#0F4C5C] focus:outline-none"
-            />
+      <div className="border-b border-[#DED8CC] bg-[#EFECE3] px-5 py-3.5 sm:px-6">
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-12 md:items-end">
+          <div className="md:col-span-5">
+            <label className="mb-1 block text-[11px] font-semibold text-[#57534E]">
+              Cari Toko atau Barang
+            </label>
+            <div className="relative">
+              <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-[#78716C]" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Ketik nama toko atau barang..."
+                className="h-9 w-full rounded-lg border border-[#C9C2B5] bg-white pr-3 pl-8.5 text-xs text-[#1C1917] placeholder:text-[#A8A29E] focus:border-[#0F4C5C] focus:outline-none"
+              />
+            </div>
           </div>
 
           <div className="md:col-span-3">
+            <label className="mb-1 block text-[11px] font-semibold text-[#57534E]">
+              Kategori
+            </label>
             <select
               value={selectedCategory}
               onChange={(e) =>
@@ -174,6 +203,9 @@ export function ExpenseTable({
           </div>
 
           <div className="md:col-span-2">
+            <label className="mb-1 block text-[11px] font-semibold text-[#57534E]">
+              Dari Tanggal
+            </label>
             <input
               type="date"
               value={dateFrom}
@@ -185,6 +217,9 @@ export function ExpenseTable({
           </div>
 
           <div className="md:col-span-2">
+            <label className="mb-1 block text-[11px] font-semibold text-[#57534E]">
+              Sampai Tanggal
+            </label>
             <input
               type="date"
               value={dateTo}

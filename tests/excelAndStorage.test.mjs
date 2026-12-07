@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { after, test } from 'node:test'
+import ExcelJS from 'exceljs'
 import * as XLSX from 'xlsx'
 import { createServer } from 'vite'
 
@@ -10,11 +11,16 @@ const server = await createServer({
 after(() => server.close())
 
 const {
+  buildStyledExcelWorkbook,
   buildTransactionsWorkbook,
   parseTransactionsFromWorkbook,
   mergeImportedTransactions,
   saveReportsToStorage,
 } = await server.ssrLoadModule('/src/services/storageAndExportService.ts')
+
+// 1x1 PNG valid untuk menguji penyematan foto struk di Excel
+const TINY_PNG_DATA_URL =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
 
 const sampleTransactions = [
   {
@@ -222,4 +228,62 @@ test('saveReportsToStorage mengembalikan status trimmed-images saat penyimpanan 
   } finally {
     globalThis.localStorage = originalLocalStorage
   }
+})
+
+test('ekspor Excel berformat (ExcelJS) membuat 4 sheet rapi dengan gambar foto struk dan bisa diimpor ulang', async () => {
+  const withPhotos = [
+    {
+      ...sampleTransactions[0],
+      receiptImageDataUrl: TINY_PNG_DATA_URL,
+      receiptImages: [TINY_PNG_DATA_URL],
+    },
+    sampleTransactions[1],
+    {
+      ...sampleTransactions[2],
+      receiptImageDataUrl: TINY_PNG_DATA_URL,
+    },
+  ]
+
+  const { workbook, photoCount } = await buildStyledExcelWorkbook(
+    ExcelJS,
+    withPhotos,
+    'Belanja Desember',
+  )
+
+  assert.equal(photoCount, 2)
+  assert.deepEqual(
+    workbook.worksheets.map((ws) => ws.name),
+    [
+      'Laporan Pengeluaran',
+      'Rincian Per Barang',
+      'Ringkasan Kategori',
+      'Lampiran Foto Struk',
+    ],
+  )
+
+  const wsLaporan = workbook.getWorksheet('Laporan Pengeluaran')
+  assert.equal(wsLaporan.getCell('H8').formula, 'SUM(H5:H7)')
+  assert.equal(wsLaporan.getCell('H5').numFmt, '"Rp "#,##0')
+  assert.equal(wsLaporan.getCell('I5').value, '1 foto (lihat Lampiran)')
+  assert.equal(wsLaporan.getCell('I6').value, 'Tanpa foto')
+
+  const wsFoto = workbook.getWorksheet('Lampiran Foto Struk')
+  assert.equal(wsFoto.getImages().length, 2)
+  assert.ok(wsFoto.getRow(5).height >= 110)
+
+  // Pastikan hasil buffer ExcelJS valid dan tetap bisa diimpor ulang oleh StrukPintar
+  const rawBuffer = await workbook.xlsx.writeBuffer()
+  const reloaded = XLSX.read(Buffer.from(rawBuffer), { type: 'buffer' })
+  const { transactions } = parseTransactionsFromWorkbook(
+    XLSX,
+    reloaded,
+    'StrukPintar_Belanja_Desember_2026-12-07.xlsx',
+  )
+
+  assert.equal(transactions.length, 3)
+  assert.equal(transactions[0].merchant, 'Indomaret Sudirman')
+  assert.equal(transactions[0].total, 55500)
+  assert.equal(transactions[1].total, 18000)
+  assert.equal(transactions[2].merchant, 'SPBU Pertamina')
+  assert.equal(transactions[2].total, 130000)
 })

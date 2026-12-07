@@ -1,3 +1,4 @@
+import type ExcelJSType from 'exceljs'
 import type * as XLSXType from 'xlsx'
 import { buildInitialSeedTransactions } from '../data/sampleReceipts'
 import {
@@ -605,18 +606,938 @@ export function buildTransactionsWorkbook(
   return workbook
 }
 
+interface ParsedExcelImage {
+  base64: string
+  extension: 'jpeg' | 'png' | 'gif'
+  width: number
+  height: number
+}
+
+function base64ToBytes(base64: string): Uint8Array {
+  const bin = atob(base64)
+  const out = new Uint8Array(bin.length)
+  for (let i = 0; i < bin.length; i++) {
+    out[i] = bin.charCodeAt(i)
+  }
+  return out
+}
+
+function readImageDimensionsFromBytes(
+  bytes: Uint8Array,
+  extension: 'jpeg' | 'png' | 'gif',
+): { width: number; height: number } {
+  // PNG: signature 8 byte + IHDR chunk (width di 16..19, height di 20..23)
+  if (extension === 'png' && bytes.length >= 24 && bytes[0] === 0x89 && bytes[1] === 0x50) {
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+    const width = view.getUint32(16, false)
+    const height = view.getUint32(20, false)
+    if (width > 0 && height > 0) return { width, height }
+  }
+
+  // GIF: width di 6..7, height di 8..9 (little-endian)
+  if (extension === 'gif' && bytes.length >= 10 && bytes[0] === 0x47 && bytes[1] === 0x49) {
+    const width = bytes[6] | (bytes[7] << 8)
+    const height = bytes[8] | (bytes[9] << 8)
+    if (width > 0 && height > 0) return { width, height }
+  }
+
+  // JPEG: cari marker SOF0..SOF3 (0xC0..0xC3) untuk membaca dimensi asli
+  if (extension === 'jpeg' && bytes.length >= 4 && bytes[0] === 0xff && bytes[1] === 0xd8) {
+    let offset = 2
+    while (offset + 9 < bytes.length) {
+      if (bytes[offset] !== 0xff) {
+        offset += 1
+        continue
+      }
+      const marker = bytes[offset + 1]
+      if (marker === 0xd9 || marker === 0xda) break
+      if (marker === 0x00 || (marker >= 0xd0 && marker <= 0xd8) || marker === 0x01) {
+        offset += 2
+        continue
+      }
+      const segmentLength = (bytes[offset + 2] << 8) | bytes[offset + 3]
+      if (segmentLength < 2) break
+      if (
+        (marker >= 0xc0 && marker <= 0xc3) ||
+        (marker >= 0xc5 && marker <= 0xc7) ||
+        (marker >= 0xc9 && marker <= 0xcb) ||
+        (marker >= 0xcd && marker <= 0xcf)
+      ) {
+        const height = (bytes[offset + 5] << 8) | bytes[offset + 6]
+        const width = (bytes[offset + 7] << 8) | bytes[offset + 8]
+        if (width > 0 && height > 0) return { width, height }
+      }
+      offset += 2 + segmentLength
+    }
+  }
+
+  return { width: 600, height: 800 }
+}
+
+async function convertDataUrlToJpegInBrowser(dataUrl: string): Promise<string | null> {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return null
+  return new Promise((resolve) => {
+    const img = new Image()
+    img.onload = () => {
+      try {
+        const canvas = document.createElement('canvas')
+        canvas.width = img.naturalWidth || img.width || 600
+        canvas.height = img.naturalHeight || img.height || 800
+        const ctx = canvas.getContext('2d')
+        if (!ctx) {
+          resolve(null)
+          return
+        }
+        ctx.fillStyle = '#FFFFFF'
+        ctx.fillRect(0, 0, canvas.width, canvas.height)
+        ctx.drawImage(img, 0, 0)
+        resolve(canvas.toDataURL('image/jpeg', 0.88))
+      } catch {
+        resolve(null)
+      }
+    }
+    img.onerror = () => resolve(null)
+    img.src = dataUrl
+  })
+}
+
+async function parseReceiptDataUrlForExcel(dataUrl: string): Promise<ParsedExcelImage | null> {
+  const trimmed = dataUrl.trim()
+  const match = trimmed.match(/^data:image\/([a-zA-Z0-9.+-]+);base64,(.+)$/)
+  if (!match) return null
+
+  const rawSubtype = match[1].toLowerCase()
+  let base64 = match[2].replace(/\s+/g, '')
+  let extension: 'jpeg' | 'png' | 'gif'
+
+  if (rawSubtype === 'jpeg' || rawSubtype === 'jpg') {
+    extension = 'jpeg'
+  } else if (rawSubtype === 'png') {
+    extension = 'png'
+  } else if (rawSubtype === 'gif') {
+    extension = 'gif'
+  } else {
+    const converted = await convertDataUrlToJpegInBrowser(trimmed)
+    if (!converted) return null
+    const convMatch = converted.match(/^data:image\/jpeg;base64,(.+)$/i)
+    if (!convMatch) return null
+    base64 = convMatch[1]
+    extension = 'jpeg'
+  }
+
+  if (!base64) return null
+  try {
+    const bytes = base64ToBytes(base64)
+    const { width, height } = readImageDimensionsFromBytes(bytes, extension)
+    return { base64, extension, width, height }
+  } catch {
+    return null
+  }
+}
+
+function getTransactionPhotos(trx: Transaction): string[] {
+  if (Array.isArray(trx.receiptImages) && trx.receiptImages.length > 0) {
+    return trx.receiptImages.filter((u) => typeof u === 'string' && u.startsWith('data:image/'))
+  }
+  if (trx.receiptImageDataUrl && trx.receiptImageDataUrl.startsWith('data:image/')) {
+    return [trx.receiptImageDataUrl]
+  }
+  return []
+}
+
+const EXCEL_COLORS = {
+  bannerBg: 'FF0F4C5C',
+  bannerText: 'FFFFFFFF',
+  subtitleBg: 'FFE6F1F4',
+  subtitleText: 'FF0F4C5C',
+  headerBg: 'FF155E75',
+  headerText: 'FFFFFFFF',
+  zebraBg: 'FFFAF8F3',
+  whiteBg: 'FFFFFFFF',
+  totalBg: 'FFECFDF5',
+  totalText: 'FF065F46',
+  totalBorder: 'FF047857',
+  adjustBg: 'FFFFFBEB',
+  adjustText: 'FF92400E',
+  border: 'FFD6D0C4',
+  headerBorder: 'FF0F4C5C',
+  textPrimary: 'FF1C1917',
+  textMuted: 'FF57534E',
+  codeText: 'FF0F4C5C',
+  photoOkText: 'FF047857',
+  photoEmptyText: 'FFA8A29E',
+} as const
+
+const RUPIAH_NUM_FMT = '"Rp "#,##0'
+const INT_NUM_FMT = '#,##0'
+const PCT_NUM_FMT = '0.0%'
+
+function applyThinBorder(cell: ExcelJSType.Cell, color: string = EXCEL_COLORS.border): void {
+  cell.border = {
+    top: { style: 'thin', color: { argb: color } },
+    left: { style: 'thin', color: { argb: color } },
+    bottom: { style: 'thin', color: { argb: color } },
+    right: { style: 'thin', color: { argb: color } },
+  }
+}
+
+function applyTotalBorder(cell: ExcelJSType.Cell): void {
+  cell.border = {
+    top: { style: 'thin', color: { argb: EXCEL_COLORS.totalBorder } },
+    left: { style: 'thin', color: { argb: EXCEL_COLORS.border } },
+    bottom: { style: 'double', color: { argb: EXCEL_COLORS.totalBorder } },
+    right: { style: 'thin', color: { argb: EXCEL_COLORS.border } },
+  }
+}
+
+function setupSheetBannerAndHeader(
+  sheet: ExcelJSType.Worksheet,
+  columnCount: number,
+  title: string,
+  subtitle: string,
+  headers: string[],
+): void {
+  sheet.views = [{ state: 'frozen', ySplit: 4, showGridLines: true }]
+  sheet.pageSetup = {
+    orientation: 'landscape',
+    paperSize: 9, // A4
+    fitToPage: true,
+    fitToWidth: 1,
+    fitToHeight: 0,
+    margins: {
+      left: 0.4,
+      right: 0.4,
+      top: 0.5,
+      bottom: 0.5,
+      header: 0.25,
+      footer: 0.25,
+    },
+  }
+
+  // Baris 1: Judul Utama
+  const titleRow = sheet.getRow(1)
+  titleRow.height = 34
+  sheet.mergeCells(1, 1, 1, columnCount)
+  const titleCell = sheet.getCell(1, 1)
+  titleCell.value = title
+  titleCell.font = {
+    name: 'Calibri',
+    size: 14,
+    bold: true,
+    color: { argb: EXCEL_COLORS.bannerText },
+  }
+  titleCell.fill = {
+    type: 'pattern',
+    pattern: 'solid',
+    fgColor: { argb: EXCEL_COLORS.bannerBg },
+  }
+  titleCell.alignment = { vertical: 'middle', horizontal: 'left', indent: 1 }
+
+  // Baris 2: Subjudul / Info Ringkas
+  const subRow = sheet.getRow(2)
+  subRow.height = 22
+  sheet.mergeCells(2, 1, 2, columnCount)
+  const subCell = sheet.getCell(2, 1)
+  subCell.value = subtitle
+  subCell.font = {
+    name: 'Calibri',
+    size: 10,
+    italic: true,
+    color: { argb: EXCEL_COLORS.subtitleText },
+  }
+  subCell.fill = {
+    type: 'pattern',
+    pattern: 'solid',
+    fgColor: { argb: EXCEL_COLORS.subtitleBg },
+  }
+  subCell.alignment = { vertical: 'middle', horizontal: 'left', indent: 1 }
+
+  // Baris 3: Spasi bersih
+  sheet.getRow(3).height = 8
+
+  // Baris 4: Header Kolom
+  const headerRow = sheet.getRow(4)
+  headerRow.height = 28
+  headers.forEach((label, idx) => {
+    const cell = headerRow.getCell(idx + 1)
+    cell.value = label
+    cell.font = {
+      name: 'Calibri',
+      size: 10.5,
+      bold: true,
+      color: { argb: EXCEL_COLORS.headerText },
+    }
+    cell.fill = {
+      type: 'pattern',
+      pattern: 'solid',
+      fgColor: { argb: EXCEL_COLORS.headerBg },
+    }
+    cell.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true }
+    applyThinBorder(cell, EXCEL_COLORS.headerBorder)
+  })
+}
+
+function fitPhotoInBox(
+  naturalWidth: number,
+  naturalHeight: number,
+  maxWidth: number,
+  maxHeight: number,
+): { width: number; height: number } {
+  const safeW = Math.max(1, naturalWidth)
+  const safeH = Math.max(1, naturalHeight)
+  const ratio = Math.min(maxWidth / safeW, maxHeight / safeH, 1)
+  return {
+    width: Math.max(48, Math.round(safeW * ratio)),
+    height: Math.max(48, Math.round(safeH * ratio)),
+  }
+}
+
 /**
- * Ekspor Microsoft Excel (.xlsx) asli dengan 3 Lembar Kerja & Rumus Excel
+ * Menyusun workbook Excel (.xlsx) rapi dengan styling penuh, rumus otomatis,
+ * dan lembar khusus "Lampiran Foto Struk" yang menyematkan gambar nota asli.
+ */
+export async function buildStyledExcelWorkbook(
+  ExcelJS: typeof ExcelJSType,
+  transactions: Transaction[],
+  reportName?: string,
+): Promise<{ workbook: ExcelJSType.Workbook; photoCount: number }> {
+  const workbook = new ExcelJS.Workbook()
+  workbook.creator = 'StrukPintar'
+  workbook.created = new Date()
+  workbook.modified = new Date()
+
+  const cleanReportName = (reportName || 'Laporan Pengeluaran').trim()
+  const downloadDateLabel = formatIndonesianDate(getTodayIsoDate())
+  const idNumberFormatter = new Intl.NumberFormat('id-ID')
+  const grandTotal = transactions.reduce((sum, t) => sum + t.total, 0)
+  const totalItemEntries = transactions.reduce((sum, t) => sum + t.items.length, 0)
+
+  const photoAttachments: Array<{
+    trxCode: string
+    trx: Transaction
+    photoIndex: number
+    photoTotal: number
+    dataUrl: string
+  }> = []
+
+  transactions.forEach((trx, idx) => {
+    const trxCode = formatExcelTransactionCode(idx)
+    const photos = getTransactionPhotos(trx)
+    photos.forEach((dataUrl, pIdx) => {
+      photoAttachments.push({
+        trxCode,
+        trx,
+        photoIndex: pIdx + 1,
+        photoTotal: photos.length,
+        dataUrl,
+      })
+    })
+  })
+
+  // ==================== SHEET 1: Laporan Pengeluaran ====================
+  const wsLaporan = workbook.addWorksheet('Laporan Pengeluaran', {
+    properties: { defaultRowHeight: 22 },
+  })
+  wsLaporan.columns = [
+    { width: 6 },  // A: No
+    { width: 16 }, // B: Kode Transaksi
+    { width: 15 }, // C: Tanggal
+    { width: 28 }, // D: Nama Toko
+    { width: 22 }, // E: Kategori
+    { width: 13 }, // F: Jumlah Item
+    { width: 50 }, // G: Daftar Barang
+    { width: 21 }, // H: Total Harga (Rp)
+    { width: 18 }, // I: Lampiran Foto
+  ]
+
+  setupSheetBannerAndHeader(
+    wsLaporan,
+    9,
+    `LAPORAN PENGELUARAN — ${cleanReportName}`,
+    `Diunduh: ${downloadDateLabel}   •   Jumlah Transaksi: ${transactions.length} struk   •   Lampiran Foto: ${photoAttachments.length} foto`,
+    [
+      'No',
+      'Kode Transaksi',
+      'Tanggal',
+      'Nama Toko',
+      'Kategori',
+      'Jumlah Item',
+      'Daftar Barang',
+      'Total Harga (Rp)',
+      'Lampiran Foto',
+    ],
+  )
+
+  const firstDataRow1 = 5
+  transactions.forEach((trx, idx) => {
+    const r = firstDataRow1 + idx
+    const trxCode = formatExcelTransactionCode(idx)
+    const photosCount = getTransactionPhotos(trx).length
+    const itemsSummary = trx.items
+      .map((it) => `• ${it.name} (${it.qty} x Rp ${idNumberFormatter.format(it.price)})`)
+      .join('\n')
+
+    const row = wsLaporan.getRow(r)
+    row.values = [
+      idx + 1,
+      trxCode,
+      formatIndonesianDate(trx.date),
+      trx.merchant,
+      trx.category,
+      trx.items.length,
+      itemsSummary,
+      trx.total,
+      photosCount > 0 ? `${photosCount} foto (lihat Lampiran)` : 'Tanpa foto',
+    ]
+
+    const lineCount = Math.max(1, trx.items.length)
+    row.height = Math.max(26, Math.min(240, lineCount * 17 + 12))
+    const rowBg = idx % 2 === 1 ? EXCEL_COLORS.zebraBg : EXCEL_COLORS.whiteBg
+
+    for (let col = 1; col <= 9; col++) {
+      const cell = row.getCell(col)
+      cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: rowBg } }
+      cell.font = {
+        name: 'Calibri',
+        size: 10,
+        color: { argb: EXCEL_COLORS.textPrimary },
+      }
+      applyThinBorder(cell)
+    }
+
+    row.getCell(1).alignment = { vertical: 'middle', horizontal: 'center' }
+    row.getCell(2).alignment = { vertical: 'middle', horizontal: 'center' }
+    row.getCell(2).font = {
+      name: 'Calibri',
+      size: 10,
+      bold: true,
+      color: { argb: EXCEL_COLORS.codeText },
+    }
+    row.getCell(3).alignment = { vertical: 'middle', horizontal: 'center' }
+    row.getCell(4).alignment = { vertical: 'middle', horizontal: 'left', wrapText: true }
+    row.getCell(4).font = {
+      name: 'Calibri',
+      size: 10,
+      bold: true,
+      color: { argb: EXCEL_COLORS.textPrimary },
+    }
+    row.getCell(5).alignment = { vertical: 'middle', horizontal: 'center', wrapText: true }
+    row.getCell(6).alignment = { vertical: 'middle', horizontal: 'right' }
+    row.getCell(6).numFmt = INT_NUM_FMT
+    row.getCell(7).alignment = { vertical: 'middle', horizontal: 'left', wrapText: true }
+    row.getCell(8).alignment = { vertical: 'middle', horizontal: 'right' }
+    row.getCell(8).numFmt = RUPIAH_NUM_FMT
+    row.getCell(8).font = {
+      name: 'Calibri',
+      size: 10,
+      bold: true,
+      color: { argb: EXCEL_COLORS.textPrimary },
+    }
+    row.getCell(9).alignment = { vertical: 'middle', horizontal: 'center', wrapText: true }
+    row.getCell(9).font = {
+      name: 'Calibri',
+      size: 9.5,
+      bold: photosCount > 0,
+      color: {
+        argb: photosCount > 0 ? EXCEL_COLORS.photoOkText : EXCEL_COLORS.photoEmptyText,
+      },
+    }
+  })
+
+  const lastDataRow1 = firstDataRow1 + transactions.length - 1
+  const totalRowIndex1 = firstDataRow1 + transactions.length
+  const totalRow1 = wsLaporan.getRow(totalRowIndex1)
+  totalRow1.height = 30
+  totalRow1.values = [
+    '',
+    '',
+    '',
+    '',
+    'TOTAL PENGELUARAN',
+    transactions.length > 0
+      ? { formula: `SUM(F${firstDataRow1}:F${lastDataRow1})`, result: totalItemEntries }
+      : 0,
+    `${transactions.length} transaksi tercatat`,
+    transactions.length > 0
+      ? { formula: `SUM(H${firstDataRow1}:H${lastDataRow1})`, result: grandTotal }
+      : 0,
+    `${photoAttachments.length} foto`,
+  ]
+  for (let col = 1; col <= 9; col++) {
+    const cell = totalRow1.getCell(col)
+    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: EXCEL_COLORS.totalBg } }
+    cell.font = {
+      name: 'Calibri',
+      size: 10.5,
+      bold: true,
+      color: { argb: EXCEL_COLORS.totalText },
+    }
+    applyTotalBorder(cell)
+  }
+  totalRow1.getCell(5).alignment = { vertical: 'middle', horizontal: 'right' }
+  totalRow1.getCell(6).alignment = { vertical: 'middle', horizontal: 'right' }
+  totalRow1.getCell(6).numFmt = INT_NUM_FMT
+  totalRow1.getCell(7).alignment = { vertical: 'middle', horizontal: 'left' }
+  totalRow1.getCell(8).alignment = { vertical: 'middle', horizontal: 'right' }
+  totalRow1.getCell(8).numFmt = RUPIAH_NUM_FMT
+  totalRow1.getCell(9).alignment = { vertical: 'middle', horizontal: 'center' }
+
+  if (transactions.length > 0) {
+    wsLaporan.autoFilter = `A4:I${lastDataRow1}`
+  }
+
+  // ==================== SHEET 2: Rincian Per Barang ====================
+  const wsRincian = workbook.addWorksheet('Rincian Per Barang', {
+    properties: { defaultRowHeight: 22 },
+  })
+  wsRincian.columns = [
+    { width: 6 },  // A: No
+    { width: 16 }, // B: Kode Transaksi
+    { width: 15 }, // C: Tanggal
+    { width: 26 }, // D: Nama Toko
+    { width: 20 }, // E: Kategori
+    { width: 38 }, // F: Nama Barang
+    { width: 14 }, // G: Jumlah (Qty)
+    { width: 19 }, // H: Harga Satuan (Rp)
+    { width: 20 }, // I: Subtotal (Rp)
+  ]
+
+  setupSheetBannerAndHeader(
+    wsRincian,
+    9,
+    `RINCIAN PER BARANG — ${cleanReportName}`,
+    'Setiap baris barang terhubung dengan Kode Transaksi pada lembar Laporan Pengeluaran',
+    [
+      'No',
+      'Kode Transaksi',
+      'Tanggal',
+      'Nama Toko',
+      'Kategori',
+      'Nama Barang',
+      'Jumlah (Qty)',
+      'Harga Satuan (Rp)',
+      'Subtotal (Rp)',
+    ],
+  )
+
+  const detailEntries: Array<{
+    no: number
+    trxCode: string
+    date: string
+    merchant: string
+    category: ExpenseCategory
+    name: string
+    qty: number
+    price: number
+  }> = []
+
+  let itemCounter = 1
+  transactions.forEach((trx, idx) => {
+    const trxCode = formatExcelTransactionCode(idx)
+    for (const item of trx.items) {
+      detailEntries.push({
+        no: itemCounter++,
+        trxCode,
+        date: formatIndonesianDate(trx.date),
+        merchant: trx.merchant,
+        category: trx.category,
+        name: item.name,
+        qty: item.qty,
+        price: item.price,
+      })
+    }
+  })
+
+  const firstDataRow2 = 5
+  detailEntries.forEach((entry, idx) => {
+    const r = firstDataRow2 + idx
+    const row = wsRincian.getRow(r)
+    row.height = 24
+    row.values = [
+      entry.no,
+      entry.trxCode,
+      entry.date,
+      entry.merchant,
+      entry.category,
+      entry.name,
+      entry.qty,
+      entry.price,
+      { formula: `G${r}*H${r}`, result: entry.qty * entry.price },
+    ]
+    const rowBg = idx % 2 === 1 ? EXCEL_COLORS.zebraBg : EXCEL_COLORS.whiteBg
+    for (let col = 1; col <= 9; col++) {
+      const cell = row.getCell(col)
+      cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: rowBg } }
+      cell.font = { name: 'Calibri', size: 10, color: { argb: EXCEL_COLORS.textPrimary } }
+      applyThinBorder(cell)
+    }
+    row.getCell(1).alignment = { vertical: 'middle', horizontal: 'center' }
+    row.getCell(2).alignment = { vertical: 'middle', horizontal: 'center' }
+    row.getCell(2).font = {
+      name: 'Calibri',
+      size: 10,
+      bold: true,
+      color: { argb: EXCEL_COLORS.codeText },
+    }
+    row.getCell(3).alignment = { vertical: 'middle', horizontal: 'center' }
+    row.getCell(4).alignment = { vertical: 'middle', horizontal: 'left', wrapText: true }
+    row.getCell(5).alignment = { vertical: 'middle', horizontal: 'center', wrapText: true }
+    row.getCell(6).alignment = { vertical: 'middle', horizontal: 'left', wrapText: true }
+    row.getCell(7).alignment = { vertical: 'middle', horizontal: 'right' }
+    row.getCell(7).numFmt = INT_NUM_FMT
+    row.getCell(8).alignment = { vertical: 'middle', horizontal: 'right' }
+    row.getCell(8).numFmt = RUPIAH_NUM_FMT
+    row.getCell(9).alignment = { vertical: 'middle', horizontal: 'right' }
+    row.getCell(9).numFmt = RUPIAH_NUM_FMT
+    row.getCell(9).font = {
+      name: 'Calibri',
+      size: 10,
+      bold: true,
+      color: { argb: EXCEL_COLORS.textPrimary },
+    }
+  })
+
+  const totalQtyAll = detailEntries.reduce((sum, e) => sum + e.qty, 0)
+  const itemsGrandTotal = detailEntries.reduce((sum, e) => sum + e.qty * e.price, 0)
+  const lastDataRow2 = firstDataRow2 + detailEntries.length - 1
+  const totalRowIndex2 = firstDataRow2 + detailEntries.length
+  const totalRow2 = wsRincian.getRow(totalRowIndex2)
+  totalRow2.height = 28
+  totalRow2.values = [
+    '',
+    '',
+    '',
+    '',
+    '',
+    'TOTAL RINCIAN BARANG',
+    detailEntries.length > 0
+      ? { formula: `SUM(G${firstDataRow2}:G${lastDataRow2})`, result: totalQtyAll }
+      : 0,
+    '',
+    detailEntries.length > 0
+      ? { formula: `SUM(I${firstDataRow2}:I${lastDataRow2})`, result: itemsGrandTotal }
+      : 0,
+  ]
+  for (let col = 1; col <= 9; col++) {
+    const cell = totalRow2.getCell(col)
+    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: EXCEL_COLORS.totalBg } }
+    cell.font = {
+      name: 'Calibri',
+      size: 10.5,
+      bold: true,
+      color: { argb: EXCEL_COLORS.totalText },
+    }
+    applyTotalBorder(cell)
+  }
+  totalRow2.getCell(6).alignment = { vertical: 'middle', horizontal: 'right' }
+  totalRow2.getCell(7).alignment = { vertical: 'middle', horizontal: 'right' }
+  totalRow2.getCell(7).numFmt = INT_NUM_FMT
+  totalRow2.getCell(9).alignment = { vertical: 'middle', horizontal: 'right' }
+  totalRow2.getCell(9).numFmt = RUPIAH_NUM_FMT
+
+  const totalAdjustment = grandTotal - itemsGrandTotal
+  if (detailEntries.length > 0 && totalAdjustment !== 0) {
+    const adjRowIdx = totalRowIndex2 + 1
+    const adjRow = wsRincian.getRow(adjRowIdx)
+    adjRow.height = 24
+    adjRow.values = [
+      '',
+      '',
+      '',
+      '',
+      '',
+      'Selisih Diskon / Pajak / Penyesuaian Struk',
+      '',
+      '',
+      totalAdjustment,
+    ]
+    for (let col = 1; col <= 9; col++) {
+      const cell = adjRow.getCell(col)
+      cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: EXCEL_COLORS.adjustBg } }
+      cell.font = { name: 'Calibri', size: 10, italic: true, color: { argb: EXCEL_COLORS.adjustText } }
+      applyThinBorder(cell)
+    }
+    adjRow.getCell(6).alignment = { vertical: 'middle', horizontal: 'right' }
+    adjRow.getCell(9).alignment = { vertical: 'middle', horizontal: 'right' }
+    adjRow.getCell(9).numFmt = RUPIAH_NUM_FMT
+
+    const finalRowIdx = totalRowIndex2 + 2
+    const finalRow = wsRincian.getRow(finalRowIdx)
+    finalRow.height = 30
+    finalRow.values = [
+      '',
+      '',
+      '',
+      '',
+      '',
+      'TOTAL AKHIR SESUAI STRUK',
+      '',
+      '',
+      { formula: `I${totalRowIndex2}+I${adjRowIdx}`, result: grandTotal },
+    ]
+    for (let col = 1; col <= 9; col++) {
+      const cell = finalRow.getCell(col)
+      cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: EXCEL_COLORS.totalBg } }
+      cell.font = { name: 'Calibri', size: 10.5, bold: true, color: { argb: EXCEL_COLORS.totalText } }
+      applyTotalBorder(cell)
+    }
+    finalRow.getCell(6).alignment = { vertical: 'middle', horizontal: 'right' }
+    finalRow.getCell(9).alignment = { vertical: 'middle', horizontal: 'right' }
+    finalRow.getCell(9).numFmt = RUPIAH_NUM_FMT
+  }
+
+  if (detailEntries.length > 0) {
+    wsRincian.autoFilter = `A4:I${lastDataRow2}`
+  }
+
+  // ==================== SHEET 3: Ringkasan Kategori ====================
+  const wsKategori = workbook.addWorksheet('Ringkasan Kategori', {
+    properties: { defaultRowHeight: 22 },
+  })
+  wsKategori.columns = [
+    { width: 26 }, // A: Kategori
+    { width: 18 }, // B: Jumlah Transaksi
+    { width: 24 }, // C: Total Pengeluaran (Rp)
+    { width: 16 }, // D: Persentase
+  ]
+
+  setupSheetBannerAndHeader(
+    wsKategori,
+    4,
+    `RINGKASAN PER KATEGORI — ${cleanReportName}`,
+    'Dihitung otomatis dari lembar Laporan Pengeluaran menggunakan rumus Excel',
+    ['Kategori', 'Jumlah Transaksi', 'Total Pengeluaran (Rp)', 'Persentase'],
+  )
+
+  const categoryStats = EXPENSE_CATEGORIES.map((cat) => {
+    const matching = transactions.filter((t) => t.category === cat)
+    const totalAmount = matching.reduce((sum, t) => sum + t.total, 0)
+    return { category: cat, count: matching.length, total: totalAmount }
+  })
+    .filter((entry) => entry.count > 0)
+    .sort((a, b) => b.total - a.total)
+
+  const firstDataRow3 = 5
+  const totalRowIndex3 = firstDataRow3 + categoryStats.length
+
+  categoryStats.forEach((entry, idx) => {
+    const r = firstDataRow3 + idx
+    const row = wsKategori.getRow(r)
+    row.height = 24
+    row.values = [
+      entry.category,
+      transactions.length > 0
+        ? {
+            formula: `COUNTIF('Laporan Pengeluaran'!$E$${firstDataRow1}:$E$${lastDataRow1},A${r})`,
+            result: entry.count,
+          }
+        : entry.count,
+      transactions.length > 0
+        ? {
+            formula: `SUMIF('Laporan Pengeluaran'!$E$${firstDataRow1}:$E$${lastDataRow1},A${r},'Laporan Pengeluaran'!$H$${firstDataRow1}:$H$${lastDataRow1})`,
+            result: entry.total,
+          }
+        : entry.total,
+      transactions.length > 0
+        ? {
+            formula: `IF($C$${totalRowIndex3}=0,0,C${r}/$C$${totalRowIndex3})`,
+            result: grandTotal > 0 ? entry.total / grandTotal : 0,
+          }
+        : 0,
+    ]
+    const rowBg = idx % 2 === 1 ? EXCEL_COLORS.zebraBg : EXCEL_COLORS.whiteBg
+    for (let col = 1; col <= 4; col++) {
+      const cell = row.getCell(col)
+      cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: rowBg } }
+      cell.font = { name: 'Calibri', size: 10, color: { argb: EXCEL_COLORS.textPrimary } }
+      applyThinBorder(cell)
+    }
+    row.getCell(1).alignment = { vertical: 'middle', horizontal: 'left' }
+    row.getCell(1).font = { name: 'Calibri', size: 10, bold: true, color: { argb: EXCEL_COLORS.textPrimary } }
+    row.getCell(2).alignment = { vertical: 'middle', horizontal: 'right' }
+    row.getCell(2).numFmt = INT_NUM_FMT
+    row.getCell(3).alignment = { vertical: 'middle', horizontal: 'right' }
+    row.getCell(3).numFmt = RUPIAH_NUM_FMT
+    row.getCell(4).alignment = { vertical: 'middle', horizontal: 'right' }
+    row.getCell(4).numFmt = PCT_NUM_FMT
+  })
+
+  const lastDataRow3 = firstDataRow3 + categoryStats.length - 1
+  const totalRow3 = wsKategori.getRow(totalRowIndex3)
+  totalRow3.height = 28
+  totalRow3.values = [
+    'TOTAL',
+    categoryStats.length > 0
+      ? { formula: `SUM(B${firstDataRow3}:B${lastDataRow3})`, result: transactions.length }
+      : 0,
+    categoryStats.length > 0
+      ? { formula: `SUM(C${firstDataRow3}:C${lastDataRow3})`, result: grandTotal }
+      : 0,
+    categoryStats.length > 0
+      ? { formula: `IF(C${totalRowIndex3}=0,0,SUM(D${firstDataRow3}:D${lastDataRow3}))`, result: 1 }
+      : 0,
+  ]
+  for (let col = 1; col <= 4; col++) {
+    const cell = totalRow3.getCell(col)
+    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: EXCEL_COLORS.totalBg } }
+    cell.font = { name: 'Calibri', size: 10.5, bold: true, color: { argb: EXCEL_COLORS.totalText } }
+    applyTotalBorder(cell)
+  }
+  totalRow3.getCell(1).alignment = { vertical: 'middle', horizontal: 'left' }
+  totalRow3.getCell(2).alignment = { vertical: 'middle', horizontal: 'right' }
+  totalRow3.getCell(2).numFmt = INT_NUM_FMT
+  totalRow3.getCell(3).alignment = { vertical: 'middle', horizontal: 'right' }
+  totalRow3.getCell(3).numFmt = RUPIAH_NUM_FMT
+  totalRow3.getCell(4).alignment = { vertical: 'middle', horizontal: 'right' }
+  totalRow3.getCell(4).numFmt = PCT_NUM_FMT
+
+  // ==================== SHEET 4: Lampiran Foto Struk ====================
+  const wsFoto = workbook.addWorksheet('Lampiran Foto Struk', {
+    properties: { defaultRowHeight: 24 },
+  })
+  wsFoto.columns = [
+    { width: 6 },  // A: No
+    { width: 16 }, // B: Kode Transaksi
+    { width: 15 }, // C: Tanggal
+    { width: 34 }, // D: Toko & Ringkasan
+    { width: 20 }, // E: Total Harga (Rp)
+    { width: 42 }, // F: Foto Struk Asli (~300px)
+  ]
+
+  setupSheetBannerAndHeader(
+    wsFoto,
+    6,
+    `LAMPIRAN FOTO STRUK — ${cleanReportName}`,
+    'Bukti foto nota asli yang terhubung dengan Kode Transaksi di Laporan Pengeluaran',
+    ['No', 'Kode Transaksi', 'Tanggal', 'Toko & Rincian', 'Total Harga (Rp)', 'Foto Struk Asli'],
+  )
+
+  let embeddedPhotoCount = 0
+
+  if (photoAttachments.length === 0) {
+    const emptyRow = wsFoto.getRow(5)
+    emptyRow.height = 40
+    wsFoto.mergeCells(5, 1, 5, 6)
+    const cell = wsFoto.getCell(5, 1)
+    cell.value = 'Belum ada foto struk yang dilampirkan pada laporan ini.'
+    cell.font = { name: 'Calibri', size: 10.5, italic: true, color: { argb: EXCEL_COLORS.textMuted } }
+    cell.alignment = { vertical: 'middle', horizontal: 'center' }
+    applyThinBorder(cell)
+  } else {
+    for (let idx = 0; idx < photoAttachments.length; idx++) {
+      const att = photoAttachments[idx]
+      const excelRowNum = 5 + idx
+      const row = wsFoto.getRow(excelRowNum)
+      const notaLabel =
+        att.photoTotal > 1 ? ` (Nota ${att.photoIndex}/${att.photoTotal})` : ''
+      const itemsPreview = att.trx.items
+        .slice(0, 6)
+        .map((it) => `• ${it.name} (${it.qty}x)`)
+        .join('\n')
+      const moreSuffix =
+        att.trx.items.length > 6 ? `\n+ ${att.trx.items.length - 6} barang lainnya` : ''
+      const infoText = `${att.trx.merchant}${notaLabel}\nKategori: ${att.trx.category}\n\n${itemsPreview}${moreSuffix}`
+
+      row.values = [
+        idx + 1,
+        att.trxCode,
+        formatIndonesianDate(att.trx.date),
+        infoText,
+        att.trx.total,
+        '',
+      ]
+
+      const parsedImg = await parseReceiptDataUrlForExcel(att.dataUrl)
+      let drawHeightPx = 180
+      if (parsedImg) {
+        const fitted = fitPhotoInBox(parsedImg.width, parsedImg.height, 260, 260)
+        drawHeightPx = fitted.height
+        const imageId = workbook.addImage({
+          base64: parsedImg.base64,
+          extension: parsedImg.extension,
+        })
+        wsFoto.addImage(imageId, {
+          tl: { col: 5.06, row: excelRowNum - 1 + 0.08 },
+          ext: { width: fitted.width, height: fitted.height },
+          editAs: 'oneCell',
+        })
+        embeddedPhotoCount += 1
+      } else {
+        row.getCell(6).value = 'Foto tidak dapat dibaca'
+      }
+
+      // 1 px ≈ 0.75 pt; tambahkan margin atas & bawah 26 pt agar bingkai foto sangat rapi
+      row.height = Math.max(110, Math.round(drawHeightPx * 0.75) + 26)
+      const rowBg = idx % 2 === 1 ? EXCEL_COLORS.zebraBg : EXCEL_COLORS.whiteBg
+
+      for (let col = 1; col <= 6; col++) {
+        const cell = row.getCell(col)
+        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: rowBg } }
+        cell.font = { name: 'Calibri', size: 10, color: { argb: EXCEL_COLORS.textPrimary } }
+        applyThinBorder(cell)
+      }
+
+      row.getCell(1).alignment = { vertical: 'top', horizontal: 'center' }
+      row.getCell(2).alignment = { vertical: 'top', horizontal: 'center' }
+      row.getCell(2).font = {
+        name: 'Calibri',
+        size: 10,
+        bold: true,
+        color: { argb: EXCEL_COLORS.codeText },
+      }
+      row.getCell(3).alignment = { vertical: 'top', horizontal: 'center' }
+      row.getCell(4).alignment = { vertical: 'top', horizontal: 'left', wrapText: true }
+      row.getCell(5).alignment = { vertical: 'top', horizontal: 'right' }
+      row.getCell(5).numFmt = RUPIAH_NUM_FMT
+      row.getCell(5).font = {
+        name: 'Calibri',
+        size: 10.5,
+        bold: true,
+        color: { argb: EXCEL_COLORS.textPrimary },
+      }
+      row.getCell(6).alignment = { vertical: 'middle', horizontal: 'center' }
+    }
+  }
+
+  return { workbook, photoCount: embeddedPhotoCount }
+}
+
+/**
+ * Ekspor Microsoft Excel (.xlsx) asli dengan 4 Lembar Kerja rapi,
+ * warna & tabel terformat, rumus Excel, serta Lampiran Foto Struk asli.
  */
 export async function exportTransactionsToExcel(
   transactions: Transaction[],
   reportName?: string,
-): Promise<void> {
-  const XLSX = await import('xlsx')
-  const workbook = buildTransactionsWorkbook(XLSX, transactions, reportName)
+): Promise<{ fileName: string; photoCount: number }> {
+  const excelJsModule = await import('exceljs')
+  const ExcelJS =
+    (excelJsModule as unknown as { default?: typeof ExcelJSType }).default ||
+    (excelJsModule as unknown as typeof ExcelJSType)
+
+  const { workbook, photoCount } = await buildStyledExcelWorkbook(
+    ExcelJS,
+    transactions,
+    reportName,
+  )
+
+  const buffer = await workbook.xlsx.writeBuffer()
+  const blob = new Blob([buffer], {
+    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  })
   const slug = sanitizeFileSlug(reportName)
   const fileName = `StrukPintar_${slug}${getTodayIsoDate()}.xlsx`
-  XLSX.writeFile(workbook, fileName)
+
+  const downloadUrl = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = downloadUrl
+  link.download = fileName
+  document.body.appendChild(link)
+  link.click()
+  document.body.removeChild(link)
+  setTimeout(() => URL.revokeObjectURL(downloadUrl), 1500)
+
+  return { fileName, photoCount }
 }
 
 const ID_MONTH_MAP: Record<string, string> = {

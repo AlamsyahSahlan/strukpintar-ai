@@ -118,6 +118,7 @@ export function App() {
   const [total, setTotal] = useState<number>(0)
   const [editingTransactionId, setEditingTransactionId] = useState<string | null>(null)
   const [isSaving, setIsSaving] = useState(false)
+  const [isExportingExcel, setIsExportingExcel] = useState(false)
 
   // State Modal & Notifikasi
   const [detailTransaction, setDetailTransaction] = useState<Transaction | null>(null)
@@ -497,14 +498,20 @@ export function App() {
   }
 
   const handleExportExcel = async (list: Transaction[]) => {
+    if (isExportingExcel) return
+    setIsExportingExcel(true)
     try {
-      await exportTransactionsToExcel(list, activeReport.name)
+      const { photoCount } = await exportTransactionsToExcel(list, activeReport.name)
       showToast(
-        `File Excel "${activeReport.name}" berhasil diunduh!`,
+        photoCount > 0
+          ? `File Excel "${activeReport.name}" berhasil diunduh (termasuk ${photoCount} foto struk)!`
+          : `File Excel "${activeReport.name}" berhasil diunduh!`,
         'success',
       )
     } catch {
       showToast('Gagal membuat file Excel. Silakan coba lagi.', 'info')
+    } finally {
+      setIsExportingExcel(false)
     }
   }
 
@@ -740,6 +747,7 @@ export function App() {
         <ExpenseTable
           reportName={activeReport.name}
           transactions={transactions}
+          isExporting={isExportingExcel}
           onExportExcel={handleExportExcel}
           onViewDetail={(trx) => setDetailTransaction(trx)}
           onEditTransaction={handleEditTransaction}
