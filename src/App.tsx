@@ -227,20 +227,25 @@ export function App() {
       qty: it.qty,
       price: it.price,
     }))
+    const mappedItemsSum = mappedItems.reduce(
+      (sum, it) => sum + Math.max(0, it.qty) * Math.max(0, it.price),
+      0,
+    )
+    const notaTotal = mappedItemsSum > 0 ? mappedItemsSum : extracted.total
 
     const newNotaAttachment: ScannedReceiptAttachment = {
       id: `nota-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       fileName: file.name,
       dataUrl: dataUrlForPreview,
       merchant: extracted.merchant,
-      total: extracted.total,
+      total: notaTotal,
       itemCount: mappedItems.length,
     }
 
     if (mode === 'append') {
       const nextIndex = runningNotasCountRef.current
       runningNotasCountRef.current = nextIndex + 1
-      const nextSum = runningTotalRef.current + extracted.total
+      const nextSum = runningTotalRef.current + notaTotal
       runningTotalRef.current = nextSum
 
       setScannedNotas((prevNotas) => [...prevNotas, newNotaAttachment])
@@ -269,12 +274,12 @@ export function App() {
 
       setTotal(nextSum)
       showToast(
-        `Nota "${extracted.merchant}" (+${formatRupiah(extracted.total)}) ditambahkan! Total gabungan menjadi ${formatRupiah(nextSum)}.`,
+        `Nota "${extracted.merchant}" (+${formatRupiah(notaTotal)}) ditambahkan! Total gabungan menjadi ${formatRupiah(nextSum)}.`,
         'success',
       )
     } else {
       runningNotasCountRef.current = 1
-      runningTotalRef.current = extracted.total
+      runningTotalRef.current = notaTotal
 
       setScannedNotas([newNotaAttachment])
       setActiveNotaIndex(0)
@@ -283,10 +288,10 @@ export function App() {
       setDate(extracted.date)
       setCategory(extracted.category)
       setItems(mappedItems.length > 0 ? mappedItems : createBlankItems())
-      setTotal(extracted.total)
+      setTotal(notaTotal)
 
       showToast(
-        `Struk "${extracted.merchant}" (${formatRupiah(extracted.total)}) berhasil dibaca! Klik "+ Tambah Nota Baru" jika masih ada nota lain.`,
+        `Struk "${extracted.merchant}" (${formatRupiah(notaTotal)}) berhasil dibaca! Klik "+ Tambah Nota Baru" jika masih ada nota lain.`,
         'success',
       )
     }
@@ -425,8 +430,13 @@ export function App() {
     setMerchant(trx.merchant)
     setDate(trx.date)
     setCategory(trx.category)
-    setItems(trx.items.map((it) => ({ ...it })))
-    setTotal(trx.total)
+    const copiedItems = trx.items.map((it) => ({ ...it }))
+    const copiedItemsSum = copiedItems.reduce(
+      (sum, it) => sum + Math.max(0, it.qty) * Math.max(0, it.price),
+      0,
+    )
+    setItems(copiedItems)
+    setTotal(copiedItemsSum > 0 ? copiedItemsSum : trx.total)
     setRawOcrText(trx.rawOcrText || '')
     const imgs =
       trx.receiptImages && trx.receiptImages.length > 0

@@ -4,7 +4,6 @@ import {
   ChevronUp,
   Loader2,
   Plus,
-  RotateCcw,
   Trash2,
 } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
@@ -63,11 +62,6 @@ export function ExtractionForm({
 }: ExtractionFormProps) {
   const [isRawTextOpen, setIsRawTextOpen] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
-
-  const calculatedItemsSubtotal = items.reduce(
-    (sum, item) => sum + Math.max(0, item.qty) * Math.max(0, item.price),
-    0,
-  )
 
   const handleUpdateItem = (
     id: string,
@@ -400,30 +394,18 @@ export function ExtractionForm({
 
         {/* Baris Bawah: Total Akhir & Tombol Simpan */}
         <div className="mt-auto flex flex-col gap-3 border-t border-[#E5E0D6] pt-4 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <div className="flex items-center gap-2.5">
-              <span className="text-xs font-semibold text-[#57534E]">Total Akhir:</span>
-              <div className="inline-flex items-center rounded-lg border border-[#EAB308]/80 bg-[#FFFBEB] px-3 py-1.5 transition focus-within:border-[#D97706] focus-within:bg-white">
-                <span className="mr-1.5 text-xs font-bold text-[#B45309]">Rp</span>
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  value={formatNumberDots(total)}
-                  onChange={(e) => onChangeTotal(parseNumberDots(e.target.value))}
-                  className="w-32 bg-transparent text-right text-[15px] font-bold text-[#1C1917] tabular-nums focus:outline-none"
-                />
-              </div>
+          <div className="flex items-center gap-2.5">
+            <span className="text-xs font-semibold text-[#57534E]">Total Akhir:</span>
+            <div className="inline-flex items-center rounded-lg border border-[#EAB308]/80 bg-[#FFFBEB] px-3 py-1.5 transition focus-within:border-[#D97706] focus-within:bg-white">
+              <span className="mr-1.5 text-xs font-bold text-[#B45309]">Rp</span>
+              <input
+                type="text"
+                inputMode="numeric"
+                value={formatNumberDots(total)}
+                onChange={(e) => onChangeTotal(parseNumberDots(e.target.value))}
+                className="w-32 bg-transparent text-right text-[15px] font-bold text-[#1C1917] tabular-nums focus:outline-none"
+              />
             </div>
-            {calculatedItemsSubtotal !== total && calculatedItemsSubtotal > 0 && (
-              <button
-                type="button"
-                onClick={() => onChangeTotal(calculatedItemsSubtotal)}
-                className="mt-1 inline-flex cursor-pointer items-center gap-1 text-[11px] font-medium text-[#C2410C] underline"
-              >
-                <RotateCcw className="h-3 w-3" />
-                Hitung dari rincian ({formatRupiah(calculatedItemsSubtotal)})
-              </button>
-            )}
           </div>
 
           <button
