@@ -264,8 +264,10 @@ test('ekspor Excel berformat (ExcelJS) membuat 4 sheet rapi dengan gambar foto s
   const wsLaporan = workbook.getWorksheet('Laporan Pengeluaran')
   assert.equal(wsLaporan.getCell('H8').formula, 'SUM(H5:H7)')
   assert.equal(wsLaporan.getCell('H5').numFmt, '"Rp "#,##0')
-  assert.equal(wsLaporan.getCell('I5').value, '1 foto (lihat Lampiran)')
-  assert.equal(wsLaporan.getCell('I6').value, 'Tanpa foto')
+  assert.equal(wsLaporan.getImages().length, 2)
+  assert.equal(wsLaporan.getCell('I6').value, '-')
+  assert.equal(wsLaporan.getCell('I8').value, '')
+  assert.equal(wsLaporan.views[0].topLeftCell, 'A5')
 
   const wsFoto = workbook.getWorksheet('Lampiran Foto Struk')
   assert.equal(wsFoto.getImages().length, 2)

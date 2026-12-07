@@ -798,7 +798,7 @@ export function parseIndonesianReceiptText(rawText: string): ExtractedReceipt {
   // 3. Deteksi Daftar Barang & Harga (memisahkan Nama Barang, Qty, Harga Satuan, dan Subtotal)
   const items: Array<{ name: string; qty: number; price: number }> = []
   const skipLineRegex =
-    /(?:^|\b)(total|grand\s*total|sub\s*total|harga\s*jual|tunai|cash|kembali|change|debit|kredit|qris|gopay|ovo|dana|shopeepay|bayar|ppn|dpp|pajak|diskon|potongan|voucher|vc\s|anda\s*hemat|hemat|terima\s*kasih|layanan\s*konsumen|selamat\s*belanja|info\s*lengkap|call\s*\d|sms\s*:?\s*\d|email\s*:|www\.|http|npwp|tgl|tanggal|kasir|ksr|bon\s*:|no\s*:)/i
+    /(?:^|\b)(total|grand\s*total|sub\s*total|harga\s*jual|tunai|cash|kembali|change|debit|kredit|qris|gopay|ovo|dana|shopeepay|bayar|ppn|dpp|pajak|diskon|potongan|voucher|vc\s|anda\s*hemat|hemat|terima\s*kasih|layanan\s*konsumen|selamat\s*belanja|info\s*lengkap|call\s*\d|sms\s*:?\s*\d|email\s*:|www\.|http|npwp|tgl|tanggal|kasir|ksr|bon\s*:|no\.?\s*order|order\s*no|no\s*:)/i
 
   const addressAnywhereRegex =
     /\b(jl\.?|jln\.?|jalan|kel\.?|kelurahan|kec\.?|kecamatan|kab\.?|kabupaten|provinsi|rt\.?\s*\d|rw\.?\s*\d|kode\s*pos)\b/i

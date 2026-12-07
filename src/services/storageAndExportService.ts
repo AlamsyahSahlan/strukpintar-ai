@@ -771,6 +771,7 @@ const EXCEL_COLORS = {
 const RUPIAH_NUM_FMT = '"Rp "#,##0'
 const INT_NUM_FMT = '#,##0'
 const PCT_NUM_FMT = '0.0%'
+const EMU_PER_PX = 9525
 
 function applyThinBorder(cell: ExcelJSType.Cell, color: string = EXCEL_COLORS.border): void {
   cell.border = {
@@ -797,7 +798,15 @@ function setupSheetBannerAndHeader(
   subtitle: string,
   headers: string[],
 ): void {
-  sheet.views = [{ state: 'frozen', ySplit: 4, showGridLines: true }]
+  sheet.views = [
+    {
+      state: 'frozen',
+      ySplit: 4,
+      topLeftCell: 'A5',
+      activeCell: 'A5',
+      showGridLines: true,
+    },
+  ]
   sheet.pageSetup = {
     orientation: 'landscape',
     paperSize: 9, // A4
@@ -920,6 +929,28 @@ export async function buildStyledExcelWorkbook(
     dataUrl: string
   }> = []
 
+  // Pre-parse & daftarkan setiap gambar sekali saja agar ukuran file Excel tetap ringan
+  const registeredImages = new Map<
+    string,
+    { imageId: number; width: number; height: number }
+  >()
+
+  async function registerExcelImage(
+    dataUrl: string,
+  ): Promise<{ imageId: number; width: number; height: number } | null> {
+    const cached = registeredImages.get(dataUrl)
+    if (cached) return cached
+    const parsed = await parseReceiptDataUrlForExcel(dataUrl)
+    if (!parsed) return null
+    const imageId = workbook.addImage({
+      base64: parsed.base64,
+      extension: parsed.extension,
+    })
+    const entry = { imageId, width: parsed.width, height: parsed.height }
+    registeredImages.set(dataUrl, entry)
+    return entry
+  }
+
   transactions.forEach((trx, idx) => {
     const trxCode = formatExcelTransactionCode(idx)
     const photos = getTransactionPhotos(trx)
@@ -936,25 +967,25 @@ export async function buildStyledExcelWorkbook(
 
   // ==================== SHEET 1: Laporan Pengeluaran ====================
   const wsLaporan = workbook.addWorksheet('Laporan Pengeluaran', {
-    properties: { defaultRowHeight: 22 },
+    properties: { defaultRowHeight: 24 },
   })
   wsLaporan.columns = [
-    { width: 6 },  // A: No
-    { width: 16 }, // B: Kode Transaksi
-    { width: 15 }, // C: Tanggal
+    { width: 7 },  // A: No
+    { width: 18 }, // B: Kode Transaksi
+    { width: 16 }, // C: Tanggal
     { width: 28 }, // D: Nama Toko
     { width: 22 }, // E: Kategori
-    { width: 13 }, // F: Jumlah Item
-    { width: 50 }, // G: Daftar Barang
-    { width: 21 }, // H: Total Harga (Rp)
-    { width: 18 }, // I: Lampiran Foto
+    { width: 15 }, // F: Jumlah Item
+    { width: 48 }, // G: Daftar Barang
+    { width: 22 }, // H: Total Harga (Rp)
+    { width: 36 }, // I: Foto Struk (~260px)
   ]
 
   setupSheetBannerAndHeader(
     wsLaporan,
     9,
     `LAPORAN PENGELUARAN — ${cleanReportName}`,
-    `Diunduh: ${downloadDateLabel}   •   Jumlah Transaksi: ${transactions.length} struk   •   Lampiran Foto: ${photoAttachments.length} foto`,
+    `Diunduh: ${downloadDateLabel}   •   Jumlah Transaksi: ${transactions.length} struk   •   Foto Struk: ${photoAttachments.length} foto`,
     [
       'No',
       'Kode Transaksi',
@@ -964,15 +995,17 @@ export async function buildStyledExcelWorkbook(
       'Jumlah Item',
       'Daftar Barang',
       'Total Harga (Rp)',
-      'Lampiran Foto',
+      'Foto Struk',
     ],
   )
 
   const firstDataRow1 = 5
-  transactions.forEach((trx, idx) => {
+  const sheet1PhotoColWidthPx = 258
+  for (let idx = 0; idx < transactions.length; idx++) {
+    const trx = transactions[idx]
     const r = firstDataRow1 + idx
     const trxCode = formatExcelTransactionCode(idx)
-    const photosCount = getTransactionPhotos(trx).length
+    const photos = getTransactionPhotos(trx)
     const itemsSummary = trx.items
       .map((it) => `• ${it.name} (${it.qty} x Rp ${idNumberFormatter.format(it.price)})`)
       .join('\n')
@@ -987,11 +1020,66 @@ export async function buildStyledExcelWorkbook(
       trx.items.length,
       itemsSummary,
       trx.total,
-      photosCount > 0 ? `${photosCount} foto (lihat Lampiran)` : 'Tanpa foto',
+      photos.length === 0 ? '-' : '',
     ]
 
+    // Sematkan foto struk langsung di kolom I (Foto Struk) secara proporsional & rapi
+    const drawnImages: Array<{ imageId: number; width: number; height: number; leftPx: number }> =
+      []
+    if (photos.length === 1) {
+      const reg = await registerExcelImage(photos[0])
+      if (reg) {
+        const fitted = fitPhotoInBox(reg.width, reg.height, 214, 146)
+        const leftPx = Math.max(10, Math.round((sheet1PhotoColWidthPx - fitted.width) / 2))
+        drawnImages.push({ imageId: reg.imageId, width: fitted.width, height: fitted.height, leftPx })
+      } else {
+        row.getCell(9).value = '-'
+      }
+    } else if (photos.length >= 2) {
+      const visiblePhotos = photos.slice(0, 2)
+      const regs: Array<{ imageId: number; width: number; height: number }> = []
+      for (const photo of visiblePhotos) {
+        const reg = await registerExcelImage(photo)
+        if (reg) {
+          const fitted = fitPhotoInBox(reg.width, reg.height, 112, 142)
+          regs.push({ imageId: reg.imageId, width: fitted.width, height: fitted.height })
+        }
+      }
+      if (regs.length === 2) {
+        const gapPx = 10
+        const groupWidth = regs[0].width + gapPx + regs[1].width
+        const startX = Math.max(8, Math.round((sheet1PhotoColWidthPx - groupWidth) / 2))
+        drawnImages.push({ ...regs[0], leftPx: startX })
+        drawnImages.push({ ...regs[1], leftPx: startX + regs[0].width + gapPx })
+      } else if (regs.length === 1) {
+        const leftPx = Math.max(10, Math.round((sheet1PhotoColWidthPx - regs[0].width) / 2))
+        drawnImages.push({ ...regs[0], leftPx })
+      } else {
+        row.getCell(9).value = '-'
+      }
+    }
+
+    const maxDrawnPhotoHeightPx = drawnImages.reduce((m, img) => Math.max(m, img.height), 0)
     const lineCount = Math.max(1, trx.items.length)
-    row.height = Math.max(26, Math.min(240, lineCount * 17 + 12))
+    const textHeightPt = Math.max(28, Math.min(240, lineCount * 18 + 14))
+    const photoHeightPt =
+      maxDrawnPhotoHeightPx > 0 ? Math.round((maxDrawnPhotoHeightPx + 24) * 0.75) : 0
+    row.height = Math.max(textHeightPt, photoHeightPt)
+
+    const rowHeightPx = Math.round(row.height / 0.75)
+    for (const img of drawnImages) {
+      const topPx = Math.max(10, Math.round((rowHeightPx - img.height) / 2))
+      wsLaporan.addImage(img.imageId, {
+        tl: {
+          nativeCol: 8,
+          nativeColOff: Math.round(img.leftPx * EMU_PER_PX),
+          nativeRow: r - 1,
+          nativeRowOff: Math.round(topPx * EMU_PER_PX),
+        } as unknown as ExcelJSType.Anchor,
+        ext: { width: img.width, height: img.height },
+        editAs: 'oneCell',
+      })
+    }
     const rowBg = idx % 2 === 1 ? EXCEL_COLORS.zebraBg : EXCEL_COLORS.whiteBg
 
     for (let col = 1; col <= 9; col++) {
@@ -1014,7 +1102,12 @@ export async function buildStyledExcelWorkbook(
       color: { argb: EXCEL_COLORS.codeText },
     }
     row.getCell(3).alignment = { vertical: 'middle', horizontal: 'center' }
-    row.getCell(4).alignment = { vertical: 'middle', horizontal: 'left', wrapText: true }
+    row.getCell(4).alignment = {
+      vertical: 'middle',
+      horizontal: 'left',
+      wrapText: true,
+      indent: 1,
+    }
     row.getCell(4).font = {
       name: 'Calibri',
       size: 10,
@@ -1022,9 +1115,14 @@ export async function buildStyledExcelWorkbook(
       color: { argb: EXCEL_COLORS.textPrimary },
     }
     row.getCell(5).alignment = { vertical: 'middle', horizontal: 'center', wrapText: true }
-    row.getCell(6).alignment = { vertical: 'middle', horizontal: 'right' }
+    row.getCell(6).alignment = { vertical: 'middle', horizontal: 'center' }
     row.getCell(6).numFmt = INT_NUM_FMT
-    row.getCell(7).alignment = { vertical: 'middle', horizontal: 'left', wrapText: true }
+    row.getCell(7).alignment = {
+      vertical: 'middle',
+      horizontal: 'left',
+      wrapText: true,
+      indent: 1,
+    }
     row.getCell(8).alignment = { vertical: 'middle', horizontal: 'right' }
     row.getCell(8).numFmt = RUPIAH_NUM_FMT
     row.getCell(8).font = {
@@ -1033,36 +1131,32 @@ export async function buildStyledExcelWorkbook(
       bold: true,
       color: { argb: EXCEL_COLORS.textPrimary },
     }
-    row.getCell(9).alignment = { vertical: 'middle', horizontal: 'center', wrapText: true }
+    row.getCell(9).alignment = { vertical: 'middle', horizontal: 'center' }
     row.getCell(9).font = {
       name: 'Calibri',
-      size: 9.5,
-      bold: photosCount > 0,
-      color: {
-        argb: photosCount > 0 ? EXCEL_COLORS.photoOkText : EXCEL_COLORS.photoEmptyText,
-      },
+      size: 10,
+      color: { argb: EXCEL_COLORS.photoEmptyText },
     }
-  })
+  }
 
   const lastDataRow1 = firstDataRow1 + transactions.length - 1
   const totalRowIndex1 = firstDataRow1 + transactions.length
   const totalRow1 = wsLaporan.getRow(totalRowIndex1)
   totalRow1.height = 30
-  totalRow1.values = [
-    '',
-    '',
-    '',
-    '',
-    'TOTAL PENGELUARAN',
+  wsLaporan.mergeCells(totalRowIndex1, 1, totalRowIndex1, 5)
+  totalRow1.getCell(1).value = 'TOTAL PENGELUARAN'
+  totalRow1.getCell(6).value =
     transactions.length > 0
       ? { formula: `SUM(F${firstDataRow1}:F${lastDataRow1})`, result: totalItemEntries }
-      : 0,
-    `${transactions.length} transaksi tercatat`,
+      : 0
+  totalRow1.getCell(7).value = `${transactions.length} transaksi tercatat`
+  totalRow1.getCell(8).value =
     transactions.length > 0
       ? { formula: `SUM(H${firstDataRow1}:H${lastDataRow1})`, result: grandTotal }
-      : 0,
-    `${photoAttachments.length} foto`,
-  ]
+      : 0
+  // Baris total sengaja dikosongkan pada kolom Foto Struk (tanpa gambar / teks)
+  totalRow1.getCell(9).value = ''
+
   for (let col = 1; col <= 9; col++) {
     const cell = totalRow1.getCell(col)
     cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: EXCEL_COLORS.totalBg } }
@@ -1074,32 +1168,28 @@ export async function buildStyledExcelWorkbook(
     }
     applyTotalBorder(cell)
   }
-  totalRow1.getCell(5).alignment = { vertical: 'middle', horizontal: 'right' }
-  totalRow1.getCell(6).alignment = { vertical: 'middle', horizontal: 'right' }
+  totalRow1.getCell(1).alignment = { vertical: 'middle', horizontal: 'right', indent: 1 }
+  totalRow1.getCell(6).alignment = { vertical: 'middle', horizontal: 'center' }
   totalRow1.getCell(6).numFmt = INT_NUM_FMT
-  totalRow1.getCell(7).alignment = { vertical: 'middle', horizontal: 'left' }
+  totalRow1.getCell(7).alignment = { vertical: 'middle', horizontal: 'left', indent: 1 }
   totalRow1.getCell(8).alignment = { vertical: 'middle', horizontal: 'right' }
   totalRow1.getCell(8).numFmt = RUPIAH_NUM_FMT
   totalRow1.getCell(9).alignment = { vertical: 'middle', horizontal: 'center' }
 
-  if (transactions.length > 0) {
-    wsLaporan.autoFilter = `A4:I${lastDataRow1}`
-  }
-
   // ==================== SHEET 2: Rincian Per Barang ====================
   const wsRincian = workbook.addWorksheet('Rincian Per Barang', {
-    properties: { defaultRowHeight: 22 },
+    properties: { defaultRowHeight: 24 },
   })
   wsRincian.columns = [
-    { width: 6 },  // A: No
-    { width: 16 }, // B: Kode Transaksi
-    { width: 15 }, // C: Tanggal
-    { width: 26 }, // D: Nama Toko
-    { width: 20 }, // E: Kategori
-    { width: 38 }, // F: Nama Barang
-    { width: 14 }, // G: Jumlah (Qty)
-    { width: 19 }, // H: Harga Satuan (Rp)
-    { width: 20 }, // I: Subtotal (Rp)
+    { width: 7 },  // A: No
+    { width: 18 }, // B: Kode Transaksi
+    { width: 16 }, // C: Tanggal
+    { width: 28 }, // D: Nama Toko
+    { width: 22 }, // E: Kategori
+    { width: 40 }, // F: Nama Barang
+    { width: 15 }, // G: Jumlah (Qty)
+    { width: 20 }, // H: Harga Satuan (Rp)
+    { width: 21 }, // I: Subtotal (Rp)
   ]
 
   setupSheetBannerAndHeader(
@@ -1180,10 +1270,10 @@ export async function buildStyledExcelWorkbook(
       color: { argb: EXCEL_COLORS.codeText },
     }
     row.getCell(3).alignment = { vertical: 'middle', horizontal: 'center' }
-    row.getCell(4).alignment = { vertical: 'middle', horizontal: 'left', wrapText: true }
+    row.getCell(4).alignment = { vertical: 'middle', horizontal: 'left', wrapText: true, indent: 1 }
     row.getCell(5).alignment = { vertical: 'middle', horizontal: 'center', wrapText: true }
-    row.getCell(6).alignment = { vertical: 'middle', horizontal: 'left', wrapText: true }
-    row.getCell(7).alignment = { vertical: 'middle', horizontal: 'right' }
+    row.getCell(6).alignment = { vertical: 'middle', horizontal: 'left', wrapText: true, indent: 1 }
+    row.getCell(7).alignment = { vertical: 'middle', horizontal: 'center' }
     row.getCell(7).numFmt = INT_NUM_FMT
     row.getCell(8).alignment = { vertical: 'middle', horizontal: 'right' }
     row.getCell(8).numFmt = RUPIAH_NUM_FMT
@@ -1229,8 +1319,8 @@ export async function buildStyledExcelWorkbook(
     }
     applyTotalBorder(cell)
   }
-  totalRow2.getCell(6).alignment = { vertical: 'middle', horizontal: 'right' }
-  totalRow2.getCell(7).alignment = { vertical: 'middle', horizontal: 'right' }
+  totalRow2.getCell(6).alignment = { vertical: 'middle', horizontal: 'right', indent: 1 }
+  totalRow2.getCell(7).alignment = { vertical: 'middle', horizontal: 'center' }
   totalRow2.getCell(7).numFmt = INT_NUM_FMT
   totalRow2.getCell(9).alignment = { vertical: 'middle', horizontal: 'right' }
   totalRow2.getCell(9).numFmt = RUPIAH_NUM_FMT
@@ -1281,13 +1371,9 @@ export async function buildStyledExcelWorkbook(
       cell.font = { name: 'Calibri', size: 10.5, bold: true, color: { argb: EXCEL_COLORS.totalText } }
       applyTotalBorder(cell)
     }
-    finalRow.getCell(6).alignment = { vertical: 'middle', horizontal: 'right' }
+    finalRow.getCell(6).alignment = { vertical: 'middle', horizontal: 'right', indent: 1 }
     finalRow.getCell(9).alignment = { vertical: 'middle', horizontal: 'right' }
     finalRow.getCell(9).numFmt = RUPIAH_NUM_FMT
-  }
-
-  if (detailEntries.length > 0) {
-    wsRincian.autoFilter = `A4:I${lastDataRow2}`
   }
 
   // ==================== SHEET 3: Ringkasan Kategori ====================
@@ -1352,9 +1438,9 @@ export async function buildStyledExcelWorkbook(
       cell.font = { name: 'Calibri', size: 10, color: { argb: EXCEL_COLORS.textPrimary } }
       applyThinBorder(cell)
     }
-    row.getCell(1).alignment = { vertical: 'middle', horizontal: 'left' }
+    row.getCell(1).alignment = { vertical: 'middle', horizontal: 'left', indent: 1 }
     row.getCell(1).font = { name: 'Calibri', size: 10, bold: true, color: { argb: EXCEL_COLORS.textPrimary } }
-    row.getCell(2).alignment = { vertical: 'middle', horizontal: 'right' }
+    row.getCell(2).alignment = { vertical: 'middle', horizontal: 'center' }
     row.getCell(2).numFmt = INT_NUM_FMT
     row.getCell(3).alignment = { vertical: 'middle', horizontal: 'right' }
     row.getCell(3).numFmt = RUPIAH_NUM_FMT
@@ -1383,8 +1469,8 @@ export async function buildStyledExcelWorkbook(
     cell.font = { name: 'Calibri', size: 10.5, bold: true, color: { argb: EXCEL_COLORS.totalText } }
     applyTotalBorder(cell)
   }
-  totalRow3.getCell(1).alignment = { vertical: 'middle', horizontal: 'left' }
-  totalRow3.getCell(2).alignment = { vertical: 'middle', horizontal: 'right' }
+  totalRow3.getCell(1).alignment = { vertical: 'middle', horizontal: 'left', indent: 1 }
+  totalRow3.getCell(2).alignment = { vertical: 'middle', horizontal: 'center' }
   totalRow3.getCell(2).numFmt = INT_NUM_FMT
   totalRow3.getCell(3).alignment = { vertical: 'middle', horizontal: 'right' }
   totalRow3.getCell(3).numFmt = RUPIAH_NUM_FMT
@@ -1447,27 +1533,36 @@ export async function buildStyledExcelWorkbook(
         '',
       ]
 
-      const parsedImg = await parseReceiptDataUrlForExcel(att.dataUrl)
+      const regImg = await registerExcelImage(att.dataUrl)
+      const fotoColWidthPx = 300
       let drawHeightPx = 180
-      if (parsedImg) {
-        const fitted = fitPhotoInBox(parsedImg.width, parsedImg.height, 260, 260)
-        drawHeightPx = fitted.height
-        const imageId = workbook.addImage({
-          base64: parsedImg.base64,
-          extension: parsedImg.extension,
-        })
-        wsFoto.addImage(imageId, {
-          tl: { col: 5.06, row: excelRowNum - 1 + 0.08 },
-          ext: { width: fitted.width, height: fitted.height },
-          editAs: 'oneCell',
-        })
+      let fittedFoto: { width: number; height: number } | null = null
+      if (regImg) {
+        fittedFoto = fitPhotoInBox(regImg.width, regImg.height, 260, 260)
+        drawHeightPx = fittedFoto.height
         embeddedPhotoCount += 1
       } else {
         row.getCell(6).value = 'Foto tidak dapat dibaca'
       }
 
-      // 1 px ≈ 0.75 pt; tambahkan margin atas & bawah 26 pt agar bingkai foto sangat rapi
-      row.height = Math.max(110, Math.round(drawHeightPx * 0.75) + 26)
+      // 1 px ≈ 0.75 pt; tambahkan margin atas & bawah agar bingkai foto sangat rapi
+      row.height = Math.max(115, Math.round((drawHeightPx + 28) * 0.75))
+
+      if (regImg && fittedFoto) {
+        const rowHeightPx = Math.round(row.height / 0.75)
+        const leftPx = Math.max(12, Math.round((fotoColWidthPx - fittedFoto.width) / 2))
+        const topPx = Math.max(12, Math.round((rowHeightPx - fittedFoto.height) / 2))
+        wsFoto.addImage(regImg.imageId, {
+          tl: {
+            nativeCol: 5,
+            nativeColOff: Math.round(leftPx * EMU_PER_PX),
+            nativeRow: excelRowNum - 1,
+            nativeRowOff: Math.round(topPx * EMU_PER_PX),
+          } as unknown as ExcelJSType.Anchor,
+          ext: { width: fittedFoto.width, height: fittedFoto.height },
+          editAs: 'oneCell',
+        })
+      }
       const rowBg = idx % 2 === 1 ? EXCEL_COLORS.zebraBg : EXCEL_COLORS.whiteBg
 
       for (let col = 1; col <= 6; col++) {
